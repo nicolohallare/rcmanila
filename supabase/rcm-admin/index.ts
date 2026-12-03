@@ -688,6 +688,20 @@ Deno.serve(async (req) => {
       const photos = parts.flatMap((p) => p.photos || []);
       if (head.lead_photo) { const i = photos.findIndex((p) => p.id === head.lead_photo); if (i > 0) photos.unshift(photos.splice(i, 1)[0]); }
       const flags = parts.map((p) => p.flag).filter(Boolean);
+      // A photo that is byte-for-byte the same file as one in an earlier issue is usually a leftover hidden in the layout
+      // template (e.g. last week's guest speaker under this week's photo). Keep it out and tell the editor. Editorials are
+      // exempt: the editor's own portrait repeats every week.
+      const kickerNow = head.kicker || article.kicker;
+      if (photos.length && kickerNow !== "Editorial") {
+        const { data: rep } = await db.rpc("rcm_photo_repeats", { p_paths: photos.map((p: any) => p.path).filter(Boolean) });
+        const seen = new Map((rep || []).map((r: { path: string; prev_issue: number }) => [r.path, r.prev_issue]));
+        if (seen.size) {
+          for (const p of photos as any[]) if (seen.has(p.path)) p.include = false;
+          photos.sort((a: any, b: any) => (a.include === false ? 1 : 0) - (b.include === false ? 1 : 0));
+          const n = [...new Set(seen.values())].join(", ");
+          flags.push(`${seen.size === 1 ? "One photo is" : seen.size + " photos are"} the same picture used in issue ${n}, probably left over from last week's layout, so ${seen.size === 1 ? "it is" : "they are"} hidden. Check the photos and turn ${seen.size === 1 ? "it" : "them"} back on if ${seen.size === 1 ? "it belongs" : "they belong"} here.`);
+        }
+      }
       const title = head.title || article.title;
       let lead = !!article.lead;
       if (lead) { const { count } = await db.from("rcm_articles").select("id", { count: "exact", head: true }).eq("issue_id", issue_id).eq("lead", true); if (count) lead = false; }
