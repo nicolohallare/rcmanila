@@ -85,7 +85,8 @@
     if (g.startsWith('vlist:')) {
       const old = b.textContent; b.disabled = true; b.textContent = 'Copying…';
       try {
-        const { meeting: mt, signups } = await S().call('m-get', { id: g.slice(6) });
+        const { meeting: mt, signups: all } = await S().call('m-get', { id: g.slice(6) });
+        const signups = all.filter((x) => x.status !== 'check');
         const day = D.day(mt.meeting_date, { weekday: 'long' });
         const mem = signups.filter((x) => x.kind !== 'guest'), gst = signups.filter((x) => x.kind === 'guest');
         const lines = [`*${mt.label || 'Weekly meeting'}, ${day}*`, [mt.topic, mt.speaker].filter(Boolean).join(' · '), mt.venue ? `${mt.time_text ? mt.time_text + ', ' : ''}${mt.venue}` : '', '', `Signed up so far (${signups.length}):`,

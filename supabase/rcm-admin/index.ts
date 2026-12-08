@@ -59,7 +59,31 @@ function manilaToday() {
 }
 const clean = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
-const MEETING_FIELDS = ["label", "topic", "speaker", "speaker_title", "speaker_bio", "time_text", "registration_text", "venue", "notes", "poster_path", "status", "rsvp_open"];
+const MEETING_FIELDS = ["label", "topic", "speaker", "speaker_title", "speaker_bio", "time_text", "registration_text", "venue", "notes", "poster_path", "status", "rsvp_open", "invite_only"];
+
+// Members-and-invited-guests-only meetings: the venue is kept off the public website (and out of the public database
+// table) in rcm_meeting_private. The Secretariat still sees and edits it as the meeting's venue.
+// deno-lint-ignore no-explicit-any
+async function syncPrivateVenue(m: any) {
+  if (!m) return m;
+  if (m.invite_only) {
+    if (m.venue) {
+      await db.from("rcm_meeting_private").upsert({ meeting_id: m.id, venue: m.venue, updated_at: new Date().toISOString() });
+      await db.from("rcm_meetings").update({ venue: null }).eq("id", m.id);
+      return m;
+    }
+    const { data: pv } = await db.from("rcm_meeting_private").select("venue").eq("meeting_id", m.id).maybeSingle();
+    return { ...m, venue: pv?.venue || null };
+  }
+  const { data: pv } = await db.from("rcm_meeting_private").select("venue").eq("meeting_id", m.id).maybeSingle();
+  if (pv) {
+    const venue = m.venue || pv.venue || null;
+    if (venue !== m.venue) await db.from("rcm_meetings").update({ venue }).eq("id", m.id);
+    await db.from("rcm_meeting_private").delete().eq("meeting_id", m.id);
+    return { ...m, venue };
+  }
+  return m;
+}
 
 const PARSE_SYSTEM = `You read an announcement for a weekly meeting of the Rotary Club of Manila (usually a Viber message, sometimes text from a poster) and pull out the details for the Club's website. Copy wording from the announcement; never invent details. Reply with JSON only.`;
 const PARSE_TASK = `Return exactly this JSON shape (use null when the announcement does not say):
@@ -273,16 +297,29 @@ Deno.serve(async (req) => {
       const kind = body.kind === "guest" ? "guest" : "member";
       const guest_of = kind === "guest" ? clean(body.guest_of, 80) || null : null;
       const affiliation = clean(body.affiliation, 100) || null;
-      const { data: m } = await db.from("rcm_meetings").select("id,meeting_date,status,rsvp_open").eq("id", body.meeting_id).single();
+      const { data: m } = await db.from("rcm_meetings").select("id,meeting_date,status,rsvp_open,invite_only").eq("id", body.meeting_id).single();
       if (!m || m.status !== "published") return json({ error: "This meeting is not open for sign-ups." }, 400);
       if (!m.rsvp_open || m.meeting_date < manilaToday()) return json({ error: "Sign-ups for this meeting are closed. Please contact the Secretariat." }, 400);
-      const { count } = await db.from("rcm_signups").select("id", { count: "exact", head: true }).eq("meeting_id", m.id);
-      if ((count || 0) >= 400) return json({ error: "The list is full. Please contact the Secretariat." }, 400);
+      const { count: total } = await db.from("rcm_signups").select("id", { count: "exact", head: true }).eq("meeting_id", m.id);
+      if ((total || 0) >= 400) return json({ error: "The list is full. Please contact the Secretariat." }, 400);
+      const { count } = await db.from("rcm_signups").select("id", { count: "exact", head: true }).eq("meeting_id", m.id).eq("status", "ok");
+      // Names are checked against the member roster. A sign-up that does not match is still saved, but goes to the
+      // Secretariat's "To check" list instead of the list of who is coming, and is not counted on the public site.
+      let status = "ok", check_reason: string | null = null;
+      if (kind === "member") {
+        const { data: isMember } = await db.rpc("rcm_is_member_name", { p_name: name });
+        if (!isMember) { status = "check"; check_reason = "Signed up as a member, but the name is not on the member list"; }
+      } else if (m.invite_only) {
+        status = "check"; check_reason = "Members and invited guests only: guests need your OK";
+      } else {
+        const { data: hostOk } = await db.rpc("rcm_is_member_host", { p_host: guest_of || "" });
+        if (!hostOk) { status = "check"; check_reason = `Host “${guest_of || ""}” is not on the member list`; }
+      }
       const { data: existing } = await db.from("rcm_signups").select("id,name").eq("meeting_id", m.id).ilike("name", name.replace(/[%_\\]/g, "\\$&"));
       if (existing && existing.length) return json({ ok: true, already: true, count: count || 0 });
-      const { data, error } = await db.from("rcm_signups").insert({ meeting_id: m.id, name, kind, guest_of, affiliation, source: "web" }).select("id,cancel_token").single();
+      const { data, error } = await db.from("rcm_signups").insert({ meeting_id: m.id, name, kind, guest_of, affiliation, source: "web", status, check_reason }).select("id,cancel_token").single();
       if (error) throw error;
-      return json({ ok: true, id: data.id, token: data.cancel_token, count: (count || 0) + 1 });
+      return json({ ok: true, id: data.id, token: data.cancel_token, count: (count || 0) + (status === "ok" ? 1 : 0), pending: status !== "ok" });
     } catch (e) {
       return json({ error: String((e as Error)?.message || e) }, 500);
     }
@@ -369,9 +406,10 @@ Deno.serve(async (req) => {
       return json({ today: manilaToday(), meetings: (data || []).map((m: any) => ({ ...m, signups: m.rcm_signups?.[0]?.count ?? 0, rcm_signups: undefined })), last_venue: last ? (await db.from("rcm_meetings").select("venue,time_text,registration_text").eq("id", last.id).single()).data : null });
     }
     if (action === "m-get") {
-      const { data: meeting, error } = await db.from("rcm_meetings").select("*").eq("id", body.id).single();
+      const { data: row, error } = await db.from("rcm_meetings").select("*").eq("id", body.id).single();
       if (error) throw error;
-      const { data: signups } = await db.from("rcm_signups").select("id,name,kind,guest_of,affiliation,source,created_at").eq("meeting_id", body.id).order("created_at");
+      const meeting = await syncPrivateVenue(row);
+      const { data: signups } = await db.from("rcm_signups").select("id,name,kind,guest_of,affiliation,source,created_at,status,check_reason").eq("meeting_id", body.id).order("created_at");
       return json({ meeting, signups: signups || [] });
     }
     if (action === "m-save") {
@@ -390,7 +428,7 @@ Deno.serve(async (req) => {
         if (String(error.message).includes("duplicate")) return json({ error: "There is already a meeting on that date. Open it from the list instead." }, 400);
         throw error;
       }
-      return json({ meeting: data });
+      return json({ meeting: await syncPrivateVenue(data) });
     }
     if (action === "m-delete") {
       const { error } = await db.from("rcm_meetings").delete().eq("id", body.id);
@@ -417,6 +455,11 @@ Deno.serve(async (req) => {
       }));
       if (rows.length) { const { error } = await db.from("rcm_signups").insert(rows); if (error) throw error; }
       return json({ added: rows.length, skipped: lines.length - rows.length });
+    }
+    if (action === "m-confirm-signup") {
+      const { error } = await db.from("rcm_signups").update({ status: "ok", check_reason: null }).eq("id", body.id);
+      if (error) throw error;
+      return json({ ok: true });
     }
     if (action === "m-remove-signup") {
       const { error } = await db.from("rcm_signups").delete().eq("id", body.id);
@@ -507,7 +550,7 @@ Deno.serve(async (req) => {
       if (error) throw error;
       let signups: string[] = [];
       if (web) {
-        const { data: s } = await db.from("rcm_signups").select("name,kind").eq("meeting_id", web.id);
+        const { data: s } = await db.from("rcm_signups").select("name,kind").eq("meeting_id", web.id).eq("status", "ok");
         signups = (s || []).filter((x: { kind: string }) => x.kind !== "guest").map((x: { name: string }) => x.name);
       }
       const suggested = meeting?.title || (web ? [web.speaker, web.topic].filter(Boolean).join(" · ") || web.label : null);

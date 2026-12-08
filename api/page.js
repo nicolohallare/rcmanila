@@ -1378,7 +1378,7 @@ ${past ? '<p><strong style="color:var(--gold)">This meeting has already taken pl
 <div><dt>Date</dt><dd>${esc(when)}</dd></div>
 ${m.time_text ? `<div><dt>Time</dt><dd>${esc(m.time_text)}</dd></div>` : ''}
 ${m.registration_text ? `<div><dt>Registration</dt><dd>${esc(m.registration_text)}</dd></div>` : ''}
-${m.venue ? `<div><dt>Venue</dt><dd>${esc(m.venue)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.venue)}" target="_blank" rel="noopener">Map</a></dd></div>` : ''}
+${m.venue ? `<div><dt>Venue</dt><dd>${esc(m.venue)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.venue)}" target="_blank" rel="noopener">Map</a></dd></div>` : m.invite_only ? `<div><dt>Venue</dt><dd>This meeting is for members and invited guests. The Secretariat sends the venue to members, and your host will tell you as a guest.</dd></div>` : ''}
 </dl>
 ${m.notes ? `<div class="meet-note big">${paras(m.notes)}</div>` : ''}
 ${m.speaker_bio ? `<section class="bio"><h2>About the speaker</h2>${paras(m.speaker_bio)}</section>` : ''}
@@ -1422,7 +1422,8 @@ function shareText(){return 'I’m going to '+SHARE_DAY+'’s meeting'+(SHARE_WH
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function showDone(){var l=mine(); if(!l.length){done.hidden=true;f.hidden=false;return;}
  done.hidden=false; f.hidden=true;
- done.innerHTML='<p class="ok"><strong>You’re on the list.</strong> See you on ${esc(new Date(m.meeting_date + 'T12:00:00+08:00').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'Asia/Manila' }))}!</p><ul class="mine">'+l.map(function(x,i){return '<li><span>'+esc(x.name)+'</span><button type="button" class="linkbtn" data-rm="'+i+'">Remove</button></li>'}).join('')+'</ul><div class="rsvp-share"><strong>Tell the Club you’re going</strong><span>Post it in the Viber community so others sign up too.</span><a class="btn btn-viber" id="sh-viber" href="viber://forward?text='+encodeURIComponent(shareText())+'">Share on Viber</a><button type="button" class="btn btn-line" style="color:var(--blue)" id="sh-copy">Copy the message</button><small id="sh-msg" role="status"></small></div><button type="button" class="btn btn-line" style="color:var(--blue);width:100%" id="add-more">Sign up someone else (e.g. your guest)</button>';
+ var pend=l.some(function(x){return x.pending});
+ done.innerHTML=(pend?'<p class="ok"><strong>Thank you, we have your sign-up.</strong> The Secretariat will confirm your seat before the meeting.</p>':'<p class="ok"><strong>You’re on the list.</strong> See you on ${esc(new Date(m.meeting_date + 'T12:00:00+08:00').toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'Asia/Manila' }))}!</p>')+'<ul class="mine">'+l.map(function(x,i){return '<li><span>'+esc(x.name)+'</span><button type="button" class="linkbtn" data-rm="'+i+'">Remove</button></li>'}).join('')+'</ul><div class="rsvp-share"><strong>Tell the Club you’re going</strong><span>Post it in the Viber community so others sign up too.</span><a class="btn btn-viber" id="sh-viber" href="viber://forward?text='+encodeURIComponent(shareText())+'">Share on Viber</a><button type="button" class="btn btn-line" style="color:var(--blue)" id="sh-copy">Copy the message</button><small id="sh-msg" role="status"></small></div><button type="button" class="btn btn-line" style="color:var(--blue);width:100%" id="add-more">Sign up someone else (e.g. your guest)</button>';
 }
 f.addEventListener('change',function(){gf.hidden=f.kind.value!=='guest'});
 f.addEventListener('submit',async function(e){e.preventDefault();
@@ -1432,7 +1433,7 @@ f.addEventListener('submit',async function(e){e.preventDefault();
  var b=f.querySelector('button[type=submit]'); b.disabled=true; msg.textContent='Saving…';
  try{var r=await fetch(FN,{method:'POST',headers:{'content-type':'application/json',apikey:PUB},body:JSON.stringify(d)});var j=await r.json();
   if(!r.ok||j.error) throw new Error(j.error||'Please try again.');
-  var l=mine(); if(j.id) l.push({id:j.id,token:j.token,name:d.name.trim()}); else l.push({name:d.name.trim()}); save(l);
+  var l=mine(); if(j.id) l.push({id:j.id,token:j.token,name:d.name.trim(),pending:!!j.pending}); else l.push({name:d.name.trim()}); save(l);
   if(j.count) setCount(j.count); msg.textContent=''; f.reset(); gf.hidden=true; showDone();
  }catch(err){msg.textContent=err.message||'Something went wrong. Please try again.';}
  finally{b.disabled=false;}
@@ -1536,7 +1537,7 @@ f.addEventListener('submit',async function(e){e.preventDefault();
  try{var r=await fetch(FN,{method:'POST',headers:{'content-type':'application/json',apikey:PUB},body:JSON.stringify(d)});var j=await r.json();
   if(!r.ok||j.error)throw new Error(j.error||'Please try again.');
   var host=d.guest_of.trim();
-  done.innerHTML='<p class="ok"><strong>You’re on the list, '+esc(d.name.trim().split(' ')[0])+'.</strong> See you on '+esc(DAY)+'. '+esc(host)+' and the Club look forward to meeting you.</p><p><a class="btn btn-line" href="'+CAL+'" target="_blank" rel="noopener" style="width:100%">Add to calendar</a></p><p class="small"><button type="button" class="linkbtn" id="inv-more">Coming with someone else? Add another guest</button></p>';
+  done.innerHTML=j.pending?'<p class="ok"><strong>Thank you, '+esc(d.name.trim().split(' ')[0])+'.</strong> We have your sign-up for '+esc(DAY)+'. The Secretariat will confirm your seat, and '+esc(host)+' will send you the details.</p>':'<p class="ok"><strong>You’re on the list, '+esc(d.name.trim().split(' ')[0])+'.</strong> See you on '+esc(DAY)+'. '+esc(host)+' and the Club look forward to meeting you.</p><p><a class="btn btn-line" href="'+CAL+'" target="_blank" rel="noopener" style="width:100%">Add to calendar</a></p><p class="small"><button type="button" class="linkbtn" id="inv-more">Coming with someone else? Add another guest</button></p>';
   f.hidden=true;done.hidden=false;msg.textContent='';
  }catch(err){msg.textContent=err.message||'Something went wrong. Please try again.';}
  finally{b.disabled=false;}

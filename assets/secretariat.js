@@ -94,6 +94,7 @@
     TEXT.forEach((k) => { F.elements[k].value = m[k] || ''; });
     F.elements.published.checked = m.status === 'published';
     F.elements.rsvp_open.checked = m.rsvp_open !== false;
+    F.elements.invite_only.checked = !!m.invite_only;
     setPoster(m.poster_path || null);
     $('save-msg').textContent = ''; $('fill-msg').textContent = ''; $('paste').value = '';
   }
@@ -102,6 +103,7 @@
     TEXT.forEach((k) => { f[k] = F.elements[k].value.trim(); });
     f.status = F.elements.published.checked ? 'published' : 'draft';
     f.rsvp_open = F.elements.rsvp_open.checked;
+    f.invite_only = F.elements.invite_only.checked;
     f.poster_path = state.posterPath;
     return f;
   }
@@ -125,7 +127,7 @@
   let msMode = 'announce';
   function reminderMessage() {
     const m = state.meeting; if (!m) return '';
-    const n = (state.signups || []).length;
+    const n = confirmed().length;
     const L = [`⏰ Reminder: *${m.label || 'Our weekly meeting'}* is this ${longDate(m.meeting_date)}.`];
     if (m.rsvp_open !== false) L.push(`👉 *Sign up here:* ${SITE}/meetings/${m.meeting_date}#rsvp`);
     if (m.speaker) L.push(`🎤 ${m.speaker}${m.speaker_title ? ', ' + m.speaker_title : ''}${m.topic ? ` on “${m.topic}”` : ''}`);
@@ -297,9 +299,19 @@
 
   // ---------- sign-ups ----------
   const lineOf = (s) => s.name + (s.affiliation ? ' - ' + s.affiliation : '') + (s.kind === 'guest' && s.guest_of ? ` (guest of ${s.guest_of})` : '');
+  // Sign-ups whose name is not on the member list (or whose host is not), and every guest of a members-and-invited-guests
+  // meeting, wait in "To check" until the Secretariat confirms them. Only confirmed names are on the list, counted and copied.
+  function confirmed() { return (state.signups || []).filter((s) => s.status !== 'check'); }
+  function renderCheck() {
+    const box = $('scheck'), wait = (state.signups || []).filter((s) => s.status === 'check');
+    box.hidden = !wait.length;
+    if (!wait.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<h3>To check (${wait.length})</h3><p class="muted small">Not on the list yet. Confirm the ones you know, remove the rest. They do not see this.</p><ul>` + wait.map((s) => `<li><div><b>${esc(s.name)}</b>${s.kind === 'guest' ? ` <span class="muted">· guest of ${esc(s.guest_of || '?')}</span>` : ' <span class="muted">· signed up as a member</span>'}${s.affiliation ? `<br><span class="muted">${esc(s.affiliation)}</span>` : ''}<br><small>${esc(s.check_reason || '')}</small></div><div class="acts"><button type="button" class="btn btn-blue" data-ok="${s.id}">Confirm</button><button type="button" class="smallbtn" data-rm="${s.id}">Remove</button></div></li>`).join('') + '</ul>';
+  }
   function renderSignups() {
     if (state.meeting && !$('mshare').hidden) $('ms-msg').textContent = currentMessage();
-    const list = state.signups;
+    renderCheck();
+    const list = confirmed();
     const guests = list.filter((s) => s.kind === 'guest').length;
     $('stats').innerHTML = `<div class="stat"><b>${list.length}</b>total</div><div class="stat"><b>${list.length - guests}</b>members</div><div class="stat"><b>${guests}</b>guests</div>`;
     $('slist').innerHTML = list.length ? list.map((s) => `<li><span class="nm">${esc(lineOf(s))}</span><span class="src">${s.source === 'web' ? 'website' : 'added'}</span><button type="button" title="Remove" aria-label="Remove ${esc(s.name)}" data-rm="${s.id}">×</button></li>`).join('') : '<li class="muted" style="list-style:none">No one yet. Share the sign-up link in Viber, or add names below.</li>';
@@ -311,6 +323,14 @@
   }
   $('refresh').onclick = () => reloadSignups().catch((err) => alertMsg(err.message));
   function alertMsg(m) { $('add-msg').textContent = m; }
+  $('scheck').addEventListener('click', async (e) => {
+    const ok = e.target.closest('[data-ok]'), rm = e.target.closest('[data-rm]');
+    if (ok) { ok.disabled = true; try { await call('m-confirm-signup', { id: ok.getAttribute('data-ok') }); await reloadSignups(); } catch (err) { ok.disabled = false; alertMsg(err.message); } return; }
+    if (!rm) return;
+    const s = state.signups.find((x) => x.id === rm.getAttribute('data-rm'));
+    if (!s || !window.confirm(`Remove “${s.name}”? They will not be on the list.`)) return;
+    try { await call('m-remove-signup', { id: s.id }); await reloadSignups(); } catch (err) { alertMsg(err.message); }
+  });
   $('slist').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-rm]'); if (!b) return;
     const s = state.signups.find((x) => x.id === b.getAttribute('data-rm'));
@@ -339,13 +359,13 @@
   $('copy-list').onclick = () => {
     const m = state.meeting;
     const head = `Attending: ${m.label || 'Weekly meeting'}, ${longDate(m.meeting_date)}${m.topic ? ` (${m.topic})` : ''}`;
-    copyText(head + '\n\n' + state.signups.map((s, i) => `${i + 1}. ${lineOf(s)}`).join('\n'), $('copy-list'));
+    copyText(head + '\n\n' + confirmed().map((s, i) => `${i + 1}. ${lineOf(s)}`).join('\n'), $('copy-list'));
   };
   $('dl').onclick = () => {
     const m = state.meeting;
     const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const rows = [['No.', 'Name', 'Member or guest', 'Guest of', 'Title / organization', 'Signed up via', 'Signed up (Manila time)']].concat(
-      state.signups.map((s, i) => [i + 1, s.name, s.kind === 'guest' ? 'Guest' : 'Member', s.guest_of || '', s.affiliation || '', s.source === 'web' ? 'Website' : 'Added by Secretariat',
+      confirmed().map((s, i) => [i + 1, s.name, s.kind === 'guest' ? 'Guest' : 'Member', s.guest_of || '', s.affiliation || '', s.source === 'web' ? 'Website' : 'Added by Secretariat',
         new Date(s.created_at).toLocaleString('en-GB', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })]));
     const csv = '﻿' + rows.map((r) => r.map(q).join(',')).join('\r\n');
     const a = document.createElement('a');
