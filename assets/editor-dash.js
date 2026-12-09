@@ -31,7 +31,7 @@
       { n: s.issues, label: 'Issues online', sub: '2015 to today' },
       { n: s.stories, label: 'Stories online' },
     ]);
-    $('ed-fb').textContent = `Facebook: posts go to the Club’s Page only after you approve them in “Facebook this week”.${d.facebook.last_post ? ` Last post ${D.ago(d.facebook.last_post)}; ${d.facebook.this_month} this month.` : ''}`;
+    $('ed-fb').textContent = `Facebook: posts go to the Club’s Page on their own, one a day. Edit or skip any in “Facebook this week”.${d.facebook.last_post ? ` Last post ${D.ago(d.facebook.last_post)}; ${d.facebook.this_month} this month.` : ''}`;
   }
 
   document.addEventListener('rcmed:home', draw);

@@ -1,5 +1,6 @@
-/* Balita editor: "Facebook this week". The posts planned for the Club's Facebook Page, each waiting for the editor's OK.
-   Nothing goes to Facebook until it is approved here. Approved posts go out at their time (one a day, 8 am to 8 pm). */
+/* Balita editor: "Facebook this week". The posts planned for the Club's Facebook Page.
+   Since December 2026 new posts are approved automatically (rcm_settings.fb_approval = 'auto'); the editor can still edit or skip
+   any of them here. Posts go out at their time (one a day, 8 am to 8 pm). Set fb_approval to anything else to require approval again. */
 (function () {
   const FN = 'https://unavxknqpibxwcoqemaf.supabase.co/functions/v1/rcm-fb';
   const PUB = 'sb_publishable_zebFaErs-sjDwYWQUMfq3g_VuF2DTI6';
@@ -55,7 +56,7 @@ ${opts.length > 1 ? `<button class="smallbtn" data-a="swap" data-id="${q.id}" ty
     const waiting = items.filter((q) => q.status === 'pending').length;
     $('fbq-all').classList.toggle('hidden', waiting < 2);
     $('fbq-all').textContent = `Approve all ${waiting}`;
-    $('fbq-sum').textContent = waiting ? `${waiting} post${waiting === 1 ? ' is' : 's are'} waiting for your OK. Nothing goes to Facebook until you approve it.` : 'Nothing is waiting for you. Approved posts go out at their time, one a day.';
+    $('fbq-sum').textContent = waiting ? `${waiting} post${waiting === 1 ? ' is' : 's are'} waiting for your OK.` : 'Posts go out on their own at their time, one a day. Open one to edit its text, or skip it if you don’t want it posted.';
     box.innerHTML = live.length ? live.map(row).join('') : '<li class="muted">Nothing planned yet. Posts appear here when the next issue, meeting or event is published.</li>';
   }
 
