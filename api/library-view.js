@@ -500,8 +500,22 @@ if(i.value.trim().length>4)ask(i.value.trim())})();</script>`;
     const all = await safe(() => q('rcm_lib_minutes?select=week,title,script,links&status=eq.published&order=week'), []);
     const m = (wk && all.find((x) => x.week === wk)) || all.find((x) => x.week >= today) || all[all.length - 1];
     const next = all.filter((x) => x.week >= today && (!m || x.week !== m.week)).slice(0, 6);
+    // The Balita page(s) the story comes from, shown as printed so the minute has its photographs.
+    const scans = [];
+    for (const l of (m && m.links) || []) {
+      const mm = String(l.url || '').match(/^\/library\/balita\/([a-z0-9-]+)\/(\d+)(?:#p(\d+))?/i); if (!mm || scans.length >= 2) continue;
+      const vs = await safe(() => q(`rcm_lib_volumes?select=id&status=eq.published&acc=eq.${encodeURIComponent(mm[1].toUpperCase())}&limit=1`), []);
+      if (!vs[0]) continue;
+      const iss = await safe(() => q(`rcm_lib_issues?select=start_page&volume_id=eq.${vs[0].id}&issue_no=eq.${Number(mm[2])}&limit=1`), []);
+      if (!iss[0]) continue;
+      const n = iss[0].start_page + Math.max(0, Number(mm[3] || 1) - 1);
+      const pg = await safe(() => q(`rcm_lib_pages?select=image_path,width,height&volume_id=eq.${vs[0].id}&n=eq.${n}&limit=1`), []);
+      if (pg[0] && pg[0].image_path && !scans.some((x) => x.image_path === pg[0].image_path)) scans.push({ ...pg[0], url: l.url, label: l.label });
+    }
+    const scanHtml = scans.length ? `<div class="lib-minute-scans" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:22px 0 8px">${scans.map((x) => `<figure style="margin:0"><a href="${esc(x.url)}" style="display:block;background:#fff;border:1px solid #e3e1dd;border-radius:6px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.08)"><img src="${esc(aSrc(x.image_path))}" alt="${esc(x.label || 'The Balita page')}" ${x.width ? `width="${x.width}" height="${x.height}"` : ''} style="display:block;width:100%;height:auto" loading="lazy"></a><figcaption style="font-size:14px;color:var(--muted);margin-top:6px">${esc(x.label || 'As printed in the Balita')} · tap to read the page</figcaption></figure>`).join('')}</div>` : '';
     const body = `${libNav('')}<section class="wrap lib-page-head lib-minute"><span class="kicker">History minute${m ? ' · ' + esc(new Date(m.week + 'T12:00:00+08:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) : ''}</span>
 ${m ? `<h1>${esc(m.title)}</h1><div class="lib-minute-t">${String(m.script).split(/\n\s*\n/).map((t) => `<p>${esc(t.trim())}</p>`).join('')}</div>
+${scanHtml}
 <p class="lib-tl-l">${(m.links || []).map((l) => `<a href="${esc(l.url)}">${esc(l.label || 'Read it in the Balita')}</a>`).join(' · ')}</p>
 <div class="row lib-minute-act"><button class="btn btn-navy" type="button" onclick="window.print()">Print</button><button class="btn btn-line" type="button" style="color:var(--navy)" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('.lib-minute-t').innerText).then(function(){this.textContent='Copied'}.bind(this))">Copy the text</button></div>` : '<h1>No history minute yet</h1>'}
 ${next.length ? `<h2 class="lib-era-h">Coming weeks</h2><ul class="lib-results">${next.map((x) => `<li><a href="/library/minute?w=${x.week}"><small>${esc(fmtDate(x.week))}</small><strong>${esc(x.title)}</strong></a></li>`).join('')}</ul>` : ''}
