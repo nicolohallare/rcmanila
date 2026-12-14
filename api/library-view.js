@@ -503,7 +503,7 @@ if(i.value.trim().length>4)ask(i.value.trim())})();</script>`;
     // The Balita page(s) the story comes from, shown as printed so the minute has its photographs.
     const scans = [];
     for (const l of (m && m.links) || []) {
-      const mm = String(l.url || '').match(/^\/library\/balita\/([a-z0-9-]+)\/(\d+)(?:#p(\d+))?/i); if (!mm || scans.length >= 2) continue;
+      const mm = String(l.url || '').match(/^\/library\/balita\/([a-z0-9-]+)\/(\d+)(?:#p(\d+))?/i); if (!mm || scans.length >= 3) continue;
       const vs = await safe(() => q(`rcm_lib_volumes?select=id&status=eq.published&acc=eq.${encodeURIComponent(mm[1].toUpperCase())}&limit=1`), []);
       if (!vs[0]) continue;
       const iss = await safe(() => q(`rcm_lib_issues?select=start_page&volume_id=eq.${vs[0].id}&issue_no=eq.${Number(mm[2])}&limit=1`), []);
@@ -511,6 +511,19 @@ if(i.value.trim().length>4)ask(i.value.trim())})();</script>`;
       const n = iss[0].start_page + Math.max(0, Number(mm[3] || 1) - 1);
       const pg = await safe(() => q(`rcm_lib_pages?select=image_path,width,height&volume_id=eq.${vs[0].id}&n=eq.${n}&limit=1`), []);
       if (pg[0] && pg[0].image_path && !scans.some((x) => x.image_path === pg[0].image_path)) scans.push({ ...pg[0], url: l.url, label: l.label });
+    }
+    // The linked page is often the cover, which only carries part of the story. Add the page of that issue whose text best
+    // matches the minute (usually the article itself) and show the article before the cover.
+    if (m) {
+      const best = await safe(() => q(`rpc/rcm_minute_scans?p_week=${m.week}`), []);
+      const top = best[0] ? best[0].score : 0;
+      for (const b of best) {
+        if (b.score < 12 || b.score < top * 0.6 || scans.some((x) => x.image_path === b.image_path)) continue;
+        scans.push({ image_path: b.image_path, width: b.width, height: b.height, url: `/library/balita/${b.acc.toLowerCase()}/${b.issue_no}#p${b.k}`, label: `Balita No. ${b.issue_no}, page ${b.k}`, k: b.k });
+      }
+      scans.forEach((x) => { if (x.k == null) { const mm = String(x.url).match(/#p(\d+)/); x.k = mm ? Number(mm[1]) : 1; } });
+      scans.sort((x, y) => (x.k === 1 ? 1 : 0) - (y.k === 1 ? 1 : 0));
+      scans.splice(2);
     }
     const scanHtml = scans.length ? `<div class="lib-minute-scans" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin:22px 0 8px">${scans.map((x) => `<figure style="margin:0"><a href="${esc(x.url)}" style="display:block;background:#fff;border:1px solid #e3e1dd;border-radius:6px;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.08)"><img src="${esc(aSrc(x.image_path))}" alt="${esc(x.label || 'The Balita page')}" ${x.width ? `width="${x.width}" height="${x.height}"` : ''} style="display:block;width:100%;height:auto" loading="lazy"></a><figcaption style="font-size:14px;color:var(--muted);margin-top:6px">${esc(x.label || 'As printed in the Balita')} · tap to read the page</figcaption></figure>`).join('')}</div>` : '';
     const body = `${libNav('')}<section class="wrap lib-page-head lib-minute"><span class="kicker">History minute${m ? ' · ' + esc(new Date(m.week + 'T12:00:00+08:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) : ''}</span>
