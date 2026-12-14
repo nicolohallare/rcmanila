@@ -520,7 +520,7 @@ ${scanHtml}
 <div class="row lib-minute-act"><button class="btn btn-navy" type="button" onclick="window.print()">Print</button><button class="btn btn-line" type="button" style="color:var(--navy)" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.querySelector('.lib-minute-t').innerText).then(function(){this.textContent='Copied'}.bind(this))">Copy the text</button></div>` : '<h1>No history minute yet</h1>'}
 ${next.length ? `<h2 class="lib-era-h">Coming weeks</h2><ul class="lib-results">${next.map((x) => `<li><a href="/library/minute?w=${x.week}"><small>${esc(fmtDate(x.week))}</small><strong>${esc(x.title)}</strong></a></li>`).join('')}</ul>` : ''}
 <p class="muted" style="font-size:14px">A one-minute story from the Club’s past for the host to read at the weekly meeting, drawn from the Balita of the same week in an earlier year.</p></section>`;
-    return page(m ? `History minute: ${m.title}` : 'History minute · Heritage Library', 'A one-minute story from the Rotary Club of Manila’s past, for the weekly meeting.', body, origin + '/library/minute');
+    return page(m ? `History minute: ${m.title}` : 'History minute · Heritage Library', 'A one-minute story from the Rotary Club of Manila’s past, for the weekly meeting.', body, origin + '/library/minute', scans[0] ? aSrc(scans[0].image_path) : null);
   }
 
   // ---------- museum: "Who's in this photo?" form (shared by albums and the page reader) ----------
